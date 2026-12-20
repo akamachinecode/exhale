@@ -14,8 +14,10 @@ import (
 // by verb, and run through Handle exactly like a press in chat.
 
 // ErrGone is returned by Channel.Send when the destination no longer exists
-// (a browser that dropped its push subscription). The channel has already
-// removed it; Deliver skips it instead of retrying.
+// or refuses the bot (a browser that dropped its push subscription, which
+// the channel has already removed; a Telegram chat that blocked the bot,
+// which stays linked in case it is unblocked). Deliver skips it instead of
+// retrying.
 var ErrGone = errors.New("destination gone")
 
 // PushVerbs are the button verbs a push notification may offer, in order.

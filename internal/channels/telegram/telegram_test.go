@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -428,5 +429,23 @@ func TestImportFromChat(t *testing.T) {
 	}
 	if fetched != 1 {
 		t.Fatalf("%d downloads, want 1", fetched)
+	}
+}
+
+// A chat that blocked the bot is gone for this reminder, not a failure to
+// retry: retries could never reach it.
+func TestBlockedBotIsGone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}`))
+	}))
+	defer srv.Close()
+	a, err := New("123:abc", srv.URL, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Send(context.Background(), "42", actions.Message{Title: "Spotify renews in 3 days"}); !errors.Is(err, actions.ErrGone) {
+		t.Fatalf("Send to a chat that blocked the bot = %v, want ErrGone", err)
 	}
 }
