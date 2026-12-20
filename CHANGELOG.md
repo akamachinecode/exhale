@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.2](https://github.com/akamachinecode/exhale/compare/v0.7.1...v0.7.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** Go 1.27.5 and patched build tools ([9f959a4](https://github.com/akamachinecode/exhale/commit/9f959a4a5abea59bef484ec1981255304ad49527))
+* **scheduler:** never resend a reminder the database could not record ([b851f14](https://github.com/akamachinecode/exhale/commit/b851f14ed559b73659781001fd76d7669efdb25f))
+
 ## [0.7.1](https://github.com/akamachinecode/exhale/compare/v0.7.0...v0.7.1) (2026-11-18)
 
 
