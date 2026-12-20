@@ -214,16 +214,34 @@ func (s *Service) NextOutboxDue(ctx context.Context) (time.Time, bool) {
 // MaxAttempts is how many times delivery is retried.
 const MaxAttempts = 8
 
+// retryDelay is how long to wait after the n-th attempt (n from 0): 1, 2,
+// 4 … 128 minutes.
+func retryDelay(n int) time.Duration { return time.Duration(1<<min(n, 7)) * time.Minute }
+
+// ClaimOutbox records an attempt at item before it is sent, and moves the
+// item to the time of its next retry. It reports false when the item is no
+// longer the one read (delivered, cancelled or claimed meanwhile, or out of
+// attempts): then it must not be sent. An item whose claim fails must not
+// be sent either: if the database cannot record that a reminder went out,
+// sending it would repeat it on every tick.
+func (s *Service) ClaimOutbox(ctx context.Context, item OutboxItem) (bool, error) {
+	n, err := s.st.Q.ClaimOutbox(ctx, db.ClaimOutboxParams{
+		RetryAt: store.FormatTime(s.now().Add(retryDelay(item.Attempts))), ID: item.ID,
+		Seen: int64(item.Attempts), MaxAttempts: MaxAttempts,
+	})
+	return n == 1, err
+}
+
 // MarkDelivered records a successful delivery.
 func (s *Service) MarkDelivered(ctx context.Context, id string) error {
 	return s.st.Q.MarkOutboxSent(ctx, db.MarkOutboxSentParams{SentAt: store.Ptr(store.FormatTime(s.now())), ID: id})
 }
 
-// MarkFailed records a failed attempt and schedules a retry with backoff.
+// MarkFailed records why a claimed attempt failed. The retry is already
+// scheduled by the claim; after MaxAttempts the item is given up.
 func (s *Service) MarkFailed(ctx context.Context, item OutboxItem, cause error) error {
-	delay := time.Duration(1<<min(item.Attempts, 7)) * time.Minute // 1, 2, 4 … 128 min
 	return s.st.Q.MarkOutboxAttemptFailed(ctx, db.MarkOutboxAttemptFailedParams{
-		LastError: cause.Error(), DueAt: store.FormatTime(s.now().Add(delay)), Attempts: MaxAttempts, ID: item.ID,
+		LastError: cause.Error(), MaxAttempts: MaxAttempts, ID: item.ID,
 	})
 }
 

@@ -545,7 +545,7 @@ func (e *Engine) Deliver(ctx context.Context, item app.OutboxItem) error {
 	if err != nil {
 		return err
 	}
-	var errs []error
+	var errs, gone []error
 	delivered := 0
 	for _, l := range links {
 		ch, ok := e.channels[l.Channel]
@@ -558,7 +558,8 @@ func (e *Engine) Deliver(ctx context.Context, item app.OutboxItem) error {
 		}
 		msgID, err := ch.Send(ctx, l.ExternalID, m)
 		if errors.Is(err, ErrGone) {
-			e.log.Info("destination gone, removed", "channel", l.Channel, "member", item.MemberID)
+			e.log.Info("destination gone, skipped", "channel", l.Channel, "member", item.MemberID, "err", err)
+			gone = append(gone, fmt.Errorf("%s: %w", l.Channel, err))
 			continue
 		}
 		if err != nil {
@@ -575,6 +576,11 @@ func (e *Engine) Deliver(ctx context.Context, item app.OutboxItem) error {
 	if delivered == 0 && len(errs) == 0 {
 		// Nowhere to send it: say so in the reminder log instead of
 		// pretending it was sent.
+		if len(gone) > 0 {
+			// Every chat refused it (a blocked bot): the reason is what
+			// the reminder log should show.
+			return fmt.Errorf("%w can receive it: %w", app.ErrNoDestination, errors.Join(gone...))
+		}
 		e.log.Info("reminder not delivered: member has no linked chat", "member", item.MemberID, "charge", item.ChargeID)
 		return app.ErrNoDestination
 	}

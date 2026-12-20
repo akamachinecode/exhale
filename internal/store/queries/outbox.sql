@@ -12,13 +12,21 @@ SELECT due_at FROM outbox WHERE status = 'pending' ORDER BY due_at LIMIT 1;
 -- name: ListOutboxDue :many
 SELECT * FROM outbox WHERE status = 'pending' AND due_at <= ? ORDER BY due_at LIMIT ?;
 
+-- ClaimOutbox records an attempt before anything is sent and moves the
+-- item to its retry time, so an item is never sent again right away: not
+-- when recording the outcome fails, not when the process dies mid-send, not
+-- when two processes share the database (only one claim matches).
+-- name: ClaimOutbox :execrows
+UPDATE outbox SET attempts = attempts + 1, due_at = sqlc.arg(retry_at)
+WHERE id = sqlc.arg(id) AND status = 'pending' AND attempts = sqlc.arg(seen) AND attempts < sqlc.arg(max_attempts);
+
 -- name: MarkOutboxSent :exec
-UPDATE outbox SET status = 'sent', sent_at = ?, attempts = attempts + 1 WHERE id = ?;
+UPDATE outbox SET status = 'sent', sent_at = ? WHERE id = ?;
 
 -- name: MarkOutboxAttemptFailed :exec
-UPDATE outbox SET attempts = attempts + 1, last_error = ?, due_at = ?,
-    status = CASE WHEN attempts + 1 >= ? THEN 'failed' ELSE 'pending' END
-WHERE id = ?;
+UPDATE outbox SET last_error = sqlc.arg(last_error),
+    status = CASE WHEN attempts >= sqlc.arg(max_attempts) THEN 'failed' ELSE 'pending' END
+WHERE id = sqlc.arg(id) AND status = 'pending';
 
 -- name: CancelOutboxForCharge :exec
 UPDATE outbox SET status = 'cancelled' WHERE charge_id = ? AND status = 'pending';
@@ -113,7 +121,7 @@ ORDER BY o.due_at DESC
 LIMIT ?;
 
 -- name: MarkOutboxUndeliverable :exec
-UPDATE outbox SET status = 'failed', last_error = ?, attempts = attempts + 1 WHERE id = ?;
+UPDATE outbox SET status = 'failed', last_error = ? WHERE id = ?;
 
 -- Reminders that end in an answer: snoozes, repeats, notices that are not
 -- about a charge.

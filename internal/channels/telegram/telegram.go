@@ -143,6 +143,11 @@ func (a *Adapter) publishProfile(ctx context.Context) {
 // Send posts a message and returns its id.
 func (a *Adapter) Send(ctx context.Context, chatID string, m actions.Message) (string, error) {
 	msg, err := a.b.SendMessage(ctx, &bot.SendMessageParams{ChatID: chatID, Text: format(m), ParseMode: models.ParseModeHTML, ReplyMarkup: keyboard(m)})
+	if errors.Is(err, bot.ErrorForbidden) {
+		// The person blocked the bot (or deleted their account): retrying
+		// cannot reach them, and a reminder is not kept for later.
+		return "", fmt.Errorf("%w: %v", actions.ErrGone, err)
+	}
 	if err != nil {
 		return "", err
 	}

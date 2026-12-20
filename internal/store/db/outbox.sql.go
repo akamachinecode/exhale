@@ -88,6 +88,35 @@ func (q *Queries) ChannelLinksForMember(ctx context.Context, memberID string) ([
 	return items, nil
 }
 
+const claimOutbox = `-- name: ClaimOutbox :execrows
+UPDATE outbox SET attempts = attempts + 1, due_at = ?1
+WHERE id = ?2 AND status = 'pending' AND attempts = ?3 AND attempts < ?4
+`
+
+type ClaimOutboxParams struct {
+	RetryAt     string
+	ID          string
+	Seen        int64
+	MaxAttempts int64
+}
+
+// ClaimOutbox records an attempt before anything is sent and moves the
+// item to its retry time, so an item is never sent again right away: not
+// when recording the outcome fails, not when the process dies mid-send, not
+// when two processes share the database (only one claim matches).
+func (q *Queries) ClaimOutbox(ctx context.Context, arg ClaimOutboxParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, claimOutbox,
+		arg.RetryAt,
+		arg.ID,
+		arg.Seen,
+		arg.MaxAttempts,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const createAPIToken = `-- name: CreateAPIToken :exec
 INSERT INTO api_tokens (id, member_id, name, token_hash, scope, created_at) VALUES (?, ?, ?, ?, ?, ?)
 `
@@ -695,25 +724,19 @@ func (q *Queries) ListOutboxForHousehold(ctx context.Context, arg ListOutboxForH
 }
 
 const markOutboxAttemptFailed = `-- name: MarkOutboxAttemptFailed :exec
-UPDATE outbox SET attempts = attempts + 1, last_error = ?, due_at = ?,
-    status = CASE WHEN attempts + 1 >= ? THEN 'failed' ELSE 'pending' END
-WHERE id = ?
+UPDATE outbox SET last_error = ?1,
+    status = CASE WHEN attempts >= ?2 THEN 'failed' ELSE 'pending' END
+WHERE id = ?3 AND status = 'pending'
 `
 
 type MarkOutboxAttemptFailedParams struct {
-	LastError string
-	DueAt     string
-	Attempts  int64
-	ID        string
+	LastError   string
+	MaxAttempts int64
+	ID          string
 }
 
 func (q *Queries) MarkOutboxAttemptFailed(ctx context.Context, arg MarkOutboxAttemptFailedParams) error {
-	_, err := q.db.ExecContext(ctx, markOutboxAttemptFailed,
-		arg.LastError,
-		arg.DueAt,
-		arg.Attempts,
-		arg.ID,
-	)
+	_, err := q.db.ExecContext(ctx, markOutboxAttemptFailed, arg.LastError, arg.MaxAttempts, arg.ID)
 	return err
 }
 
@@ -732,7 +755,7 @@ func (q *Queries) MarkOutboxObsolete(ctx context.Context, arg MarkOutboxObsolete
 }
 
 const markOutboxSent = `-- name: MarkOutboxSent :exec
-UPDATE outbox SET status = 'sent', sent_at = ?, attempts = attempts + 1 WHERE id = ?
+UPDATE outbox SET status = 'sent', sent_at = ? WHERE id = ?
 `
 
 type MarkOutboxSentParams struct {
@@ -746,7 +769,7 @@ func (q *Queries) MarkOutboxSent(ctx context.Context, arg MarkOutboxSentParams) 
 }
 
 const markOutboxUndeliverable = `-- name: MarkOutboxUndeliverable :exec
-UPDATE outbox SET status = 'failed', last_error = ?, attempts = attempts + 1 WHERE id = ?
+UPDATE outbox SET status = 'failed', last_error = ? WHERE id = ?
 `
 
 type MarkOutboxUndeliverableParams struct {
